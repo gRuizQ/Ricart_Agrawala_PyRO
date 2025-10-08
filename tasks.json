@@ -1,0 +1,90 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run All Microservices",
+			"dependsOn": [
+                "Run ns",
+				"Run peerA",
+				"Run peerB",
+				"Run peerC",
+				"Run peerD"
+			],
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			},
+			"presentation": {
+				"panel": "new",
+				"reveal": "always"
+			},
+			"runOptions": {
+				"runOn": "default"
+			}
+		},
+		{
+			"label": "Run ns",
+			"type": "shell",
+			"command": "pyro5-ns",
+			"args": [
+				""
+			],
+			"isBackground": true,
+			"presentation": {
+				"group": "server_group"
+			}
+		},
+		{
+			"label": "Run peerA",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"client.py",
+				"peerA" 
+			],
+			"isBackground": true,
+			"presentation": {
+				"group": "cliente_group"
+			}
+		},
+		{
+			"label": "Run peerB",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"client.py",
+				"peerB" 
+			],
+			"isBackground": true,
+			"presentation": {
+				"group": "cliente_group"
+			}
+		},
+		{
+			"label": "Run peerC",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"client.py",
+				"peerC" 
+			],
+			"isBackground": true,
+			"presentation": {
+				"group": "cliente_group"
+			}
+		},
+		{
+			"label": "Run peerD",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"client.py",
+				"peerD" 
+			],
+			"isBackground": true,
+			"presentation": {
+				"group": "cliente_group"
+			}
+		}
+	]
+}
