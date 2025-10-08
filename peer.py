@@ -29,9 +29,6 @@ TEMPO_MAXIMO_SC = 60
 HEARTBEAT_INTERVALO = 5
 HEARTBEAT_TIMEOUT = 30
 
-# ==============================================================================
-# CLASSE DO PEER
-# ==============================================================================
 @Pyro5.api.behavior(instance_mode="single")
 class Peer:
     def __init__(self):
