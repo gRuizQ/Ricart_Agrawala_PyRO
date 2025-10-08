@@ -1,136 +1,143 @@
+# -*- coding: utf-8 -*-
+
+# ==============================================================================
+#  UNIVERSIDADE TECNOLÓGICA FEDERAL DO PARANÁ (UTFPR)
+#  Prof.ª Ana Cristina Barreiras Kochem Vendramin
+#
+#  Trabalho 2: Exclusão Mútua com PyRO
+#  Implementação do Algoritmo de Ricart & Agrawala com adaptações.
+#  Alunos: jezreel gonzalez
+# ==============================================================================
+
 import sys
 import threading
 import time
 import Pyro5.api
-from pyroUtil import PyroUtil
-from gui import InterfaceUsuario
+import Pyro5.nameserver
+from pyroUtil import PyroService
+from userInterface import UserInterface
 
-if len(sys.argv) < 2:
-    print("Uso: python peer_tolerante_falhas.py <SEU_ID>")
+if len(sys.argv) < 2 or sys.argv[1].upper() not in ["A", "B", "C", "D"]:
+    print("Maneira de uso: python peer.py <ID_DO_PEER> (A, B, C ou D)")
     sys.exit(1)
 
-PEER_ID = sys.argv[1]
-NOME_OBJETO_PYRO = f"peer.exclusao_mutua.{PEER_ID}"
+PEER_ID = f"Peer{sys.argv[1].upper()}"
+NOME_OBJETO = f"exclusao.{PEER_ID}"
 
-TEMPO_MAXIMO_SC = 30
-HEARTBEAT_INTERVALO = 15
-HEARTBEAT_TIMEOUT = 45
-REQUEST_TIMEOUT = 10
 
+TEMPO_MAXIMO_SC = 60
+HEARTBEAT_INTERVALO = 5
+HEARTBEAT_TIMEOUT = 30
+
+# ==============================================================================
+# CLASSE DO PEER
+# ==============================================================================
 @Pyro5.api.behavior(instance_mode="single")
-class PeerHandle(object):
+class Peer:
     def __init__(self):
-        self.lock = threading.Lock()
-        self.status = "RELEASED"
-        self.timestamp_pedido = None
-        self.fila_pedidos = []
-        self.respostas_recebidas = set()
-        self.timer_recurso = None
+        self.mutex = threading.Lock()
+        self.estado_atual = "RELEASED"
+        self.horario_req = None
+        self.fila_de_pedidos = []
+        self.liberacoes_recebidas = set()
+        self.cronometro_sc = None
         self.peers_ativos = set()
-        self.ultimo_heartbeat = {}
-        self.pedidos_pendentes = {}
+        self.ultimo_contato = {}
 
     @Pyro5.api.expose
-    def receber_pedido(self, requisitante_id, timestamp_req):
-        with self.lock:
-            print(f"[Thread Pyro] Recebeu pedido de {requisitante_id} com timestamp {timestamp_req}")
-            
-            if requisitante_id not in self.peers_ativos:
-                print(f"[Thread Pyro] Ignorando pedido de peer desconhecido ou inativo: {requisitante_id}")
-                return "IGNORED"
+    @Pyro5.api.oneway
+    def receber_sinal(self, id_remetente):
+        """Recebe um sinal de vida de outro peer e atualiza seu status."""
+        with self.mutex:
+            if id_remetente not in self.peers_ativos:
+                print(f"\n[Heartbeat] Novo peer detectado na rede: {id_remetente}")
+                self.peers_ativos.add(id_remetente)
+            self.ultimo_contato[id_remetente] = time.time()
 
-            if self.status == "HELD" or (self.status == "WANTED" and (self.timestamp_pedido < timestamp_req or (self.timestamp_pedido == timestamp_req and CLIENTE_ID < requisitante_id))):
-                print(f"[Thread Pyro] Status é {self.status}. Colocando {requisitante_id} na fila.")
-                self.fila_pedidos.append(requisitante_id)
+    @Pyro5.api.expose
+    def requisicao_acesso(self, requisitante, horario_do_pedido):
+        """Processa um pedido de acesso à SC de outro peer."""
+        with self.mutex:
+            if self.estado_atual == "HELD" or (self.estado_atual == "WANTED" and (self.horario_req < horario_do_pedido or (self.horario_req == horario_do_pedido and PEER_ID < requisitante))):
+                print(f"[Pyro] Pedido de {requisitante} colocado em espera.")
+                self.fila_de_pedidos.append(requisitante)
                 return "WAIT"
             else:
-                print(f"[Thread Pyro] Status é {self.status}. Respondendo 'OK' para {requisitante_id}.")
+                print(f"[Pyro] Permissão imediata concedida para {requisitante}.")
                 return "OK"
 
     @Pyro5.api.expose
-    def receber_ok(self, remetente_id):
-        entrar_agora = False
-        with self.lock:
-            if self.status == "WANTED":
-                print(f"[Thread Pyro] Recebeu 'OK' do peer {remetente_id}.")
-                self.respostas_recebidas.add(remetente_id)
-                if remetente_id in self.pedidos_pendentes:
-                    del self.pedidos_pendentes[remetente_id]
-                
-                if self.respostas_recebidas.issuperset(self.peers_ativos):
-                    self.status = "HELD"
-                    entrar_agora = True
-        
-        if entrar_agora:
-            self.executar_entrada_sc()
+    @Pyro5.api.oneway
+    def confirmar_liberacao(self, id_remetente):
+        """Processa uma resposta 'OK' de outro peer."""
+        pode_entrar = False
+        with self.mutex:
+            if self.estado_atual == "WANTED":
+                self.liberacoes_recebidas.add(id_remetente)
+                print(f"[INFO] Resposta 'OK' recebida de {id_remetente}. Total: {len(self.liberacoes_recebidas)} de {len(self.peers_ativos)} necessários.")
+                if self.liberacoes_recebidas.issuperset(self.peers_ativos):
+                    self.estado_atual = "HELD"
+                    pode_entrar = True
+        if pode_entrar:
+            self.entrar_secao_critica()
 
-        return "ACK"
-
-    @Pyro5.api.expose
-    def receber_heartbeat(self, remetente_id):
-        with self.lock:
-            print(f"[Heartbeat] recebido de: {remetente_id}")
-            if remetente_id not in self.peers_ativos:
-                print(f"[Heartbeat] Peer novo ou reconectado detectado: {remetente_id}")
-                self.peers_ativos.add(remetente_id)
-            self.ultimo_heartbeat[remetente_id] = time.time()
-        return "ACK"
-
-    def liberar_sc(self, automatico=False):
-        with self.lock:
-            if self.status != "HELD":
+    def sair_secao_critica(self, automatico=False):
+        """Libera a Seção Crítica e notifica os peers na fila de espera."""
+        peers_para_notificar = []
+        with self.mutex:
+            if self.estado_atual != "HELD":
                 return
-
-            origem = "automaticamente (tempo expirou)" if automatico else "manualmente"
-            print(f"\nPeer {PEER_ID} saindo da SC {origem}...")
+            origem = "automaticamente (tempo esgotado)" if automatico else "manualmente"
+            print(f"\n<<< {PEER_ID} SAINDO da Seção Crítica {origem} >>>")
+            self.estado_atual = "RELEASED"
+            self.horario_req = None
+            if self.cronometro_sc: self.cronometro_sc.cancel()
             
-            self.status = "RELEASED"
-            self.timestamp_pedido = None
-            self.pedidos_pendentes.clear()
+            peers_para_notificar = self.fila_de_pedidos[:]
+            self.fila_de_pedidos.clear()
 
-            if not self.fila_pedidos:
-                return
-
-            print(f"Notificando {len(self.fila_pedidos)} peers na fila de espera...")
-            ns = Pyro5.api.locate_ns()
-            peers_na_fila = self.fila_pedidos[:]
-            self.fila_pedidos.clear()
-
-        for requisitante_id in peers_na_fila:
-            if requisitante_id in self.peers_ativos:
+        if peers_para_notificar:
+            print(f"Notificando {len(peers_para_notificar)} peers em espera: {peers_para_notificar}")
+            for peer_id in peers_para_notificar:
                 try:
-                    uri_peer = ns.lookup(f"peer.exclusao_mutua.{requisitante_id}")
-                    proxy_peer = Pyro5.api.Proxy(uri_peer)
-                    proxy_peer.receber_ok(PEER_ID)
-                    print(f"Notificou {requisitante_id} com 'OK'")
+                    proxy_peer = Pyro5.api.Proxy(f"PYRONAME:exclusao.{peer_id}")
+                    proxy_peer.confirmar_liberacao(PEER_ID)
                 except Exception as e:
-                    print(f"Erro ao notificar {requisitante_id} (pode ter falhado): {e}")
+                    print(f"Erro ao notificar {peer_id} com 'OK': {e}")
 
-    def executar_entrada_sc(self):
-        print("\n\n[AUTO] Acesso à SC concedido!")
-        print(f"Recurso obtido. O acesso expira em {TEMPO_MAXIMO_SC} segundos.")
-        print(">>> Pressione Enter para atualizar o menu. <<<")
-        
-        with self.lock:
-            if self.timer_recurso and self.timer_recurso.is_alive():
-                self.timer_recurso.cancel()
-            self.timer_recurso = threading.Timer(TEMPO_MAXIMO_SC, self.liberar_sc, args=[True])
-            self.timer_recurso.start()
-            
+    def entrar_secao_critica(self):
+        """Executa as ações ao entrar na Seção Crítica."""
+        print(f"\n{'-'*50}\n>>> {PEER_ID} ENTROU na Seção Crítica! <<<\n{'-'*50}")
+        print(f"O recurso será liberado automaticamente em {TEMPO_MAXIMO_SC} segundos.")
+        with self.mutex:
+            if self.cronometro_sc: self.cronometro_sc.cancel()
+            self.cronometro_sc = threading.Timer(TEMPO_MAXIMO_SC, self.sair_secao_critica, args=[True])
+            self.cronometro_sc.start()
+
+# ==============================================================================
+# INICIALIZAÇÃO DO PROGRAMA
+# ==============================================================================
 if __name__ == "__main__":
     try:
-        Pyro5.api.locate_ns()
+        ns = Pyro5.api.locate_ns()
     except Pyro5.errors.NamingError:
-        print("Iniciando um Name Server local...")
+        print("[Sistema] Name Server não encontrado. Iniciando um servidor local.")
         threading.Thread(target=Pyro5.nameserver.start_ns_loop, daemon=True).start()
         time.sleep(1)
 
-    peer_handler = PeerHandle()
+    handler = Peer()
 
-    threading.Thread(target=PyroUtil.iniciar_servidor_pyro, args=(peer_handler, NOME_OBJETO_PYRO), daemon=True).start()
-    threading.Thread(target=PyroUtil.enviar_heartbeats, args=(peer_handler, PEER_ID, HEARTBEAT_INTERVALO), daemon=True).start()
-    threading.Thread(target=PyroUtil.verificar_falhas, args=(peer_handler, HEARTBEAT_TIMEOUT), daemon=True).start()
-    threading.Thread(target=PyroUtil.verificar_timeouts_de_pedido, args=(peer_handler, REQUEST_TIMEOUT), daemon=True).start()
-    
-    gui = InterfaceUsuario(peer_handler, PEER_ID, NOME_OBJETO_PYRO)
-    gui.run()
+    pyro_service = PyroService(
+        handler,
+        peer_id=PEER_ID,
+        object_name=NOME_OBJETO,
+        heartbeat_interval=HEARTBEAT_INTERVALO,
+        heartbeat_timeout=HEARTBEAT_TIMEOUT,
+    )
+
+    threading.Thread(target=pyro_service.start_server, daemon=True).start()
+    threading.Thread(target=pyro_service.heartbeat_loop, daemon=True).start()
+    threading.Thread(target=pyro_service.failure_detector_loop, daemon=True).start()
+
+    ui = UserInterface(handler, peer_id=PEER_ID, object_name=NOME_OBJETO)
+    ui.run()

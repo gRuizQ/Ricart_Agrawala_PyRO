@@ -1,110 +1,81 @@
-# Ricart–Agrawala com Pyro5 (Exclusão Mútua Distribuída)
+# Exclusão Mútua com PyRO — Ricart & Agrawala
 
-Este projeto implementa exclusão mútua distribuída usando o algoritmo Ricart–Agrawala com tolerância a falhas, construído sobre RPC com Pyro5. Cada processo (peer) abre uma janela GUI (Tkinter) e registra um objeto remoto no Name Server; os peers trocam mensagens de requisição/ok, enviam heartbeats e detectam falhas/timeout para garantir progresso mesmo quando há queda de processos.
+Projeto acadêmico que implementa o algoritmo de Ricart & Agrawala para exclusão mútua distribuída usando PyRO (Python Remote Objects). Cada processo é um "peer" que coordena acesso a uma Seção Crítica (SC) por meio de mensagens RPC e relógio lógico de requisição.
 
 ## Visão Geral
+- `peer.py`: processo principal do peer, define a classe `Peer` e inicializa serviços e interface.
+- `pyroUtil.py`: classe `PyroService` com servidor PyRO, heartbeat e detector de falhas.
+- `userInterface.py`: classe `UserInterface` com menu de console para solicitar/liberar SC.
 
-- Cada instância `peer.py` representa um peer com um `PEER_ID` único.
-- O objeto remoto é registrado no Name Server com o nome `peer.exclusao_mutua.<ID>`.
-- O algoritmo Ricart–Agrawala decide entrada em Seção Crítica (SC) por timestamp com desempate por `PEER_ID`.
-- Heartbeats periódicos atualizam o conjunto de peers ativos; peers sem heartbeat ou sem resposta a pedidos são removidos e tratados como “OK” implícito.
-- Interface gráfica (GUI) permite: pedir entrada na SC, liberar SC e sair.
+O sistema usa um Name Server do PyRO para registrar cada peer em `PYRONAME:exclusao.PeerX`, onde `X ∈ {A, B, C, D}`.
 
-## Arquivos do sistema
+## Arquitetura
+- Algoritmo Ricart & Agrawala com estados `RELEASED`, `WANTED`, `HELD`.
+- Requisições com timestamp (`horario_req`) e desempate por ID (`PEER_ID`).
+- Heartbeat periódico para descoberta e liveness de peers.
+- Detector de falhas remove peers inativos e permite progresso quando necessário.
 
-- Interface gráfica `gui.py`.
-- Utilitários Pyro/heartbeat/falhas/timeout concentrados em `pyroUtil.py` com métodos estáticos.
-- `peer.py` integra threads de Pyro e tolerância a falhas enquanto a GUI está aberta.
-
-## Como o Pyro5 é usado
-
-- `Pyro5.api.Daemon()` cria o servidor RPC local do peer.
-- `Pyro5.api.locate_ns()` obtém o Name Server para registrar e descobrir peers.
-- `ns.register(NOME_OBJETO_PYRO, uri)` registra o objeto remoto do peer.
-- Métodos remotos são expostos com `@Pyro5.api.expose` em `PeerHandle`:
-  - `receber_pedido(requisitante_id, timestamp_req)`
-  - `receber_ok(remetente_id)`
-  - `receber_heartbeat(remetente_id)`
-- Chamadas a outros peers são feitas via `Pyro5.api.Proxy(ns.lookup("peer.exclusao_mutua.<peer_id>"))`.
-
-## Fluxo do Algoritmo
-
-- Pedido de entrada (opção 1):
-  - Status muda para `WANTED`, guarda `timestamp_pedido` e envia `receber_pedido` a todos os `peers_ativos`.
-  - O peer remoto responde `OK` se livre, ou `WAIT` se está em `HELD` ou tem prioridade (`WANTED` com timestamp menor ou desempate por ID).
-  - Ao receber `OK`, o cliente acumula em `respostas_recebidas`. Quando `respostas_recebidas ⊇ peers_ativos`, entra na SC (`HELD`).
-- Entrada na SC:
-  - `executar_entrada_sc()` inicia um timer de auto-liberação de `TEMPO_MAXIMO_SC` segundos.
-- Liberação (opção 2 ou auto):
-  - Status volta para `RELEASED` e envia `receber_ok` para todos na `fila_pedidos`.
-- Tolerância a falhas:
-  - `enviar_heartbeats`: envia heartbeats a conhecidos; peers que respondem são marcados ativos.
-  - `verificar_falhas`: remove peers sem heartbeat por `HEARTBEAT_TIMEOUT` e, se em `WANTED`, considera “OK” implícito.
-  - `verificar_timeouts_de_pedido`: pedidos sem resposta por `REQUEST_TIMEOUT` viram “OK” implícito e removem peers lentos do conjunto ativo.
+Principais constantes no `peer.py`:
+- `TEMPO_MAXIMO_SC`: tempo máximo na SC antes de liberação automática (default: 60s).
+- `HEARTBEAT_INTERVALO`: intervalo de envio de sinais de vida (default: 5s).
+- `HEARTBEAT_TIMEOUT`: tempo para considerar um peer inativo (default: 30s).
 
 ## Requisitos
+- Python 3.9+ (testado com 3.13).
+- Dependências: `Pyro5`.
 
-- Python 3.8+
-- Pyro5: `pip install Pyro5`
-
-## Como Executar
-
-1) Iniciar o Name Server (opção recomendada):
-
-```
-pyro5-ns
+Instale:
+```bash
+pip install Pyro5
 ```
 
-2) Iniciar peers (cada terminal abre sua própria janela GUI):
+O programa tenta localizar o Name Server e, se não encontrar, inicia um local automaticamente.
 
-```
-python peer.py peerA
-python peer.py peerB
-python peer.py peerC
-python peer.py peerD
+Opcional: iniciar manualmente o Name Server em outro terminal:
+```bash
+python -m Pyro5.nameserver
 ```
 
-- Se o Name Server não estiver rodando, o próprio script tenta iniciar um Name Server local automaticamente.
+## Execução
+Abra terminais separados e execute até quatro peers com seus IDs:
+```bash
+python peer.py A
+python peer.py B
+python peer.py C
+python peer.py D
+```
 
-## Interface (GUI)
+Cada peer exibirá um menu:
+1. Solicitar acesso à Seção Crítica
+2. Disponibilizar a Seção Crítica (manualmente)
+3. Sair
 
-- Botões: “Pedir SC”, “Liberar SC” e “Sair”.
-- A janela exibe o status atual do peer e a lista de peers ativos; essas informações são atualizadas periodicamente.
-- Enquanto em `HELD`, um timer libera automaticamente após `TEMPO_MAXIMO_SC` segundos.
+### Fluxo típico
+- Inicie pelo menos dois peers (ex.: `A` e `B`).
+- Em um peer, escolha `1` para solicitar acesso à SC.
+- O peer aguarda respostas `OK` dos demais e entra na SC quando autorizado.
+- A SC é liberada automaticamente após `TEMPO_MAXIMO_SC` ou manualmente via opção `2`.
 
-## Parâmetros (peer.py)
+## Detalhes de Implementação
+- `PyroService.start_server()`: registra o objeto `Peer` no Name Server e inicia o loop do daemon.
+- `PyroService.heartbeat_loop()`: localiza peers e envia `receber_sinal()` para manter liveness.
+- `PyroService.failure_detector_loop()`: remove peers inativos após `HEARTBEAT_TIMEOUT` e, se em `WANTED`, avança quando todos necessários responderam ou ficaram inativos.
+- `UserInterface.run()`: exibe o menu, coordena requisições e liberações chamando métodos do `Peer`.
+- `Peer.requisicao_acesso()`: decide `OK` ou `WAIT` conforme estado e prioridade pelo timestamp e ID.
+- `Peer.confirmar_liberacao()`: contabiliza autorizações e entra na SC quando todas necessárias forem recebidas.
 
-- `TEMPO_MAXIMO_SC = 30` segundos
-- `HEARTBEAT_INTERVALO = 15` segundos
-- `HEARTBEAT_TIMEOUT = 45` segundos
-- `REQUEST_TIMEOUT = 10` segundos
+## Estrutura de Pastas
+```
+├── peer.py
+├── pyroUtil.py
+└── userInterface.py
+```
 
-Ajuste estes valores no topo de `peer.py` conforme necessário.
+## Configuração
+Edite as constantes no início de `peer.py` para ajustar tempos de heartbeat, timeout e duração da SC.
 
-## Convenções e Descoberta de Peers
-
-- Nome no Name Server: `peer.exclusao_mutua.<ID>` (ex.: `peer.exclusao_mutua.peerA`).
-- Na inicialização, o peer lista `ns.list(prefix="peer.exclusao_mutua.")` para descobrir outros peers.
-
-## Métodos Remotos
-
-- `receber_pedido(requisitante_id, timestamp_req)`:
-  - Decide `OK` ou `WAIT` conforme `status` e prioridade (timestamp e `PEER_ID`).
-  - Se `WAIT`, o requisitante é enfileirado em `fila_pedidos`.
-- `receber_ok(remetente_id)`:
-  - Marca resposta recebida e pode conceder entrada se já tiver todos os `OK`.
-- `receber_heartbeat(remetente_id)`:
-  - Atualiza `peers_ativos` e `ultimo_heartbeat` para detecção de falhas.
-
-## Observações e Limitações
-
-- Tolerância a falhas é best-effort: peers sem heartbeat/resposta são removidos e tratados como “OK” implícito para evitar bloqueio.
-- Não há persistência ou recuperação de estado após reinício.
-- O sistema assume relógios razoavelmente sincronizados para ordenação por timestamp (típico em Ricart–Agrawala).
-
-## Solução de Problemas
-
-- “Não encontra Name Server”: garanta que `pyro5-ns` esteja rodando ou deixe o script iniciar automaticamente.
-- Firewall: permita conexões locais/loopback para `python` e `pyro5-ns`.
-- Portas ocupadas: pare instâncias antigas do `pyro5-ns` antes de subir outro.
-
+## Dicas e Troubleshooting
+- Se o Name Server não estiver acessível, o programa cria um local automaticamente (mensagem: "Name Server não encontrado. Iniciando um servidor local.").
+- Em ambientes com firewall, abrir múltiplos peers pode exigir permissões de rede locais.
+- Se apenas um peer estiver rodando, ao solicitar SC ele entra imediatamente (não há concorrência).
+- Para encerrar com limpeza, use a opção `3` para remover o registro do Name Server.

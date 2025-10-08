@@ -1,96 +1,76 @@
-
 import time
 import Pyro5.api
+import Pyro5.errors
 
 
-class PyroUtil:
-    @staticmethod
-    def iniciar_servidor_pyro(handler, nome_objeto_pyro):
+class PyroService:
+    """Serviços de rede PyRO (servidor, heartbeat e detector de falhas)."""
+
+    def __init__(self, handler, peer_id: str, object_name: str, heartbeat_interval: int, heartbeat_timeout: int):
+        self.handler = handler
+        self.peer_id = peer_id
+        self.object_name = object_name
+        self.heartbeat_interval = heartbeat_interval
+        self.heartbeat_timeout = heartbeat_timeout
+
+    def start_server(self):
+        """Inicia o servidor Pyro para este peer, registrando-o no Name Server."""
         daemon = Pyro5.api.Daemon()
         ns = Pyro5.api.locate_ns()
-        uri = daemon.register(handler)
-        ns.register(nome_objeto_pyro, uri)
-        print(f"[Thread Pyro] Servidor iniciado para {nome_objeto_pyro}.")
+        uri = daemon.register(self.handler)
+        ns.register(self.object_name, uri)
+        print(f"[Sistema] Servidor Pyro rodando para {self.peer_id}.")
         daemon.requestLoop()
 
-    @staticmethod
-    def enviar_heartbeats(handler, peer_id, heartbeat_interval):
-        ns = Pyro5.api.locate_ns()
+    def heartbeat_loop(self):
+        """Envia periodicamente sinais de vida aos demais peers registrados."""
+        ns = None
         while True:
-            time.sleep(heartbeat_interval)
+            time.sleep(self.heartbeat_interval)
+            try:
+                if ns is None:
+                    ns = Pyro5.api.locate_ns()
 
-            with handler.lock:
-                peers_atuais = list(handler.peers_ativos)
+                todos_os_peers = ns.list(prefix="exclusao.")
+                peer_ids = {nome.split('.')[-1] for nome in todos_os_peers if nome != self.object_name}
 
-            if not peers_atuais:
-                continue
+                for peer_id in peer_ids:
+                    try:
+                        proxy_peer = Pyro5.api.Proxy(f"PYRONAME:exclusao.{peer_id}")
+                        proxy_peer.receber_sinal(self.peer_id)
+                    except Exception:
+                        pass
+            except Pyro5.errors.NamingError:
+                print("[Heartbeat] Aguardando Name Server ficar pronto...")
+                ns = None
+                time.sleep(1)
 
-            for peer_atual_id in peers_atuais:
-                try:
-                    uri_peer = ns.lookup(f"peer.exclusao_mutua.{peer_atual_id}")
-                    proxy_peer = Pyro5.api.Proxy(uri_peer)
-                    proxy_peer.receber_heartbeat(peer_id)
-                except Exception:
-                    pass
-
-    @staticmethod
-    def verificar_falhas(handler, heartbeat_timeout):
+    def failure_detector_loop(self):
+        """Verifica periodicamente peers que pararam de enviar sinais de vida."""
         while True:
-            time.sleep(heartbeat_timeout / 2)
+            time.sleep(self.heartbeat_timeout)
 
             peers_a_remover = set()
             agora = time.time()
-            entrar_agora = False
+            pode_entrar = False
 
-            with handler.lock:
-                for peer_id, ultimo_hb in handler.ultimo_heartbeat.items():
-                    if agora - ultimo_hb > heartbeat_timeout:
+            with self.handler.mutex:
+                for peer_id, ultimo_contato in self.handler.ultimo_contato.items():
+                    if peer_id in self.handler.peers_ativos and agora - ultimo_contato > self.heartbeat_timeout:
                         peers_a_remover.add(peer_id)
 
                 if peers_a_remover:
-                    print(f"\n[Detector de Falhas] Peers inativos detectados: {list(peers_a_remover)}")
-                    handler.peers_ativos.difference_update(peers_a_remover)
+                    print(f"\n[Falhas] Peers inativos detectados: {list(peers_a_remover)}")
+                    self.handler.peers_ativos.difference_update(peers_a_remover)
                     for peer_id in peers_a_remover:
-                        if peer_id in handler.ultimo_heartbeat:
-                            del handler.ultimo_heartbeat[peer_id]
-                        if handler.status == "WANTED":
-                            handler.respostas_recebidas.add(peer_id)
+                        if peer_id in self.handler.ultimo_contato:
+                            del self.handler.ultimo_contato[peer_id]
 
-                if handler.status == "WANTED" and handler.respostas_recebidas.issuperset(handler.peers_ativos):
-                    handler.status = "HELD"
-                    entrar_agora = True
+                    if self.handler.estado_atual == "WANTED":
+                        self.handler.liberacoes_recebidas.update(peers_a_remover)
+                        if self.handler.liberacoes_recebidas.issuperset(self.handler.peers_ativos):
+                            self.handler.estado_atual = "HELD"
+                            pode_entrar = True
 
-            if entrar_agora:
-                handler.executar_entrada_sc()
-
-    @staticmethod
-    def verificar_timeouts_de_pedido(handler, request_timeout):
-        while True:
-            time.sleep(request_timeout / 2)
-
-            pedidos_expirados = set()
-            entrar_agora = False
-            agora = time.time()
-
-            with handler.lock:
-                if handler.status != "WANTED":
-                    continue
-
-                for peer_id, timestamp_envio in list(handler.pedidos_pendentes.items()):
-                    if agora - timestamp_envio > request_timeout:
-                        pedidos_expirados.add(peer_id)
-
-                if pedidos_expirados:
-                    print(f"\n[Request Timeout] Não houve resposta de {list(pedidos_expirados)} a tempo.")
-                    for peer_id in pedidos_expirados:
-                        if peer_id in handler.pedidos_pendentes:
-                            del handler.pedidos_pendentes[peer_id]
-                        handler.respostas_recebidas.add(peer_id)
-                        handler.peers_ativos.discard(peer_id)
-
-                if handler.respostas_recebidas.issuperset(handler.peers_ativos):
-                    handler.status = "HELD"
-                    entrar_agora = True
-
-            if entrar_agora:
-                handler.executar_entrada_sc()
+            if pode_entrar:
+                self.handler.entrar_secao_critica()
