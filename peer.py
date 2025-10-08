@@ -6,7 +6,7 @@
 #
 #  Trabalho 2: Exclusão Mútua com PyRO
 #  Implementação do Algoritmo de Ricart & Agrawala com adaptações.
-#  Alunos: jezreel gonzalez
+#  Alunos: jezreel gonzalez e Gustavo Ruiz de Queiroz
 # ==============================================================================
 
 import sys
