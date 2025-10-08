@@ -15,7 +15,7 @@ NOME_OBJETO_PYRO = f"peer.exclusao_mutua.{PEER_ID}"
 TEMPO_MAXIMO_SC = 30
 HEARTBEAT_INTERVALO = 15
 HEARTBEAT_TIMEOUT = 45
-REQUEST_TIMEOUT = 10 
+REQUEST_TIMEOUT = 10
 
 @Pyro5.api.behavior(instance_mode="single")
 class PeerHandle(object):

@@ -4,9 +4,9 @@ Este projeto implementa exclusão mútua distribuída usando o algoritmo Ricart�
 
 ## Visão Geral
 
-- Cada instância `client.py` representa um peer com um `CLIENTE_ID` único.
-- O objeto remoto é registrado no Name Server com o nome `cliente.exclusao_mutua.<ID>`.
-- O algoritmo Ricart–Agrawala decide entrada em Seção Crítica (SC) por timestamp com desempate por `CLIENTE_ID`.
+- Cada instância `peer.py` representa um peer com um `PEER_ID` único.
+- O objeto remoto é registrado no Name Server com o nome `peer.exclusao_mutua.<ID>`.
+- O algoritmo Ricart–Agrawala decide entrada em Seção Crítica (SC) por timestamp com desempate por `PEER_ID`.
 - Heartbeats periódicos atualizam o conjunto de peers ativos; peers sem heartbeat ou sem resposta a pedidos são removidos e tratados como “OK” implícito.
 - Interface gráfica (GUI) permite: pedir entrada na SC, liberar SC e sair.
 
@@ -14,18 +14,18 @@ Este projeto implementa exclusão mútua distribuída usando o algoritmo Ricart�
 
 - Interface gráfica `gui.py`.
 - Utilitários Pyro/heartbeat/falhas/timeout concentrados em `pyroUtil.py` com métodos estáticos.
-- `client.py` integra threads de Pyro e tolerância a falhas enquanto a GUI está aberta.
+- `peer.py` integra threads de Pyro e tolerância a falhas enquanto a GUI está aberta.
 
 ## Como o Pyro5 é usado
 
 - `Pyro5.api.Daemon()` cria o servidor RPC local do peer.
 - `Pyro5.api.locate_ns()` obtém o Name Server para registrar e descobrir peers.
 - `ns.register(NOME_OBJETO_PYRO, uri)` registra o objeto remoto do peer.
-- Métodos remotos são expostos com `@Pyro5.api.expose` em `ClienteHandle`:
+- Métodos remotos são expostos com `@Pyro5.api.expose` em `PeerHandle`:
   - `receber_pedido(requisitante_id, timestamp_req)`
   - `receber_ok(remetente_id)`
   - `receber_heartbeat(remetente_id)`
-- Chamadas a outros peers são feitas via `Pyro5.api.Proxy(ns.lookup("cliente.exclusao_mutua.<peer_id>"))`.
+- Chamadas a outros peers são feitas via `Pyro5.api.Proxy(ns.lookup("peer.exclusao_mutua.<peer_id>"))`.
 
 ## Fluxo do Algoritmo
 
@@ -58,21 +58,13 @@ pyro5-ns
 2) Iniciar peers (cada terminal abre sua própria janela GUI):
 
 ```
-python client.py peerA
-python client.py peerB
-python client.py peerC
-python client.py peerD
+python peer.py peerA
+python peer.py peerB
+python peer.py peerC
+python peer.py peerD
 ```
 
 - Se o Name Server não estiver rodando, o próprio script tenta iniciar um Name Server local automaticamente.
-
-### Usando as tasks (VS Code)
-
-O arquivo `tasks.json` possui tarefas para subir o Name Server e quatro peers:
-
-- `Run ns`: inicia `pyro5-ns`.
-- `Run peerA`, `Run peerB`, `Run peerC`, `Run peerD`: iniciam `python client.py <ID>`.
-- `Run All Microservices`: executa todos acima.
 
 ## Interface (GUI)
 
@@ -80,24 +72,24 @@ O arquivo `tasks.json` possui tarefas para subir o Name Server e quatro peers:
 - A janela exibe o status atual do peer e a lista de peers ativos; essas informações são atualizadas periodicamente.
 - Enquanto em `HELD`, um timer libera automaticamente após `TEMPO_MAXIMO_SC` segundos.
 
-## Parâmetros (client.py)
+## Parâmetros (peer.py)
 
 - `TEMPO_MAXIMO_SC = 30` segundos
 - `HEARTBEAT_INTERVALO = 15` segundos
 - `HEARTBEAT_TIMEOUT = 45` segundos
 - `REQUEST_TIMEOUT = 10` segundos
 
-Ajuste estes valores no topo de `client.py` conforme necessário.
+Ajuste estes valores no topo de `peer.py` conforme necessário.
 
 ## Convenções e Descoberta de Peers
 
-- Nome no Name Server: `cliente.exclusao_mutua.<ID>` (ex.: `cliente.exclusao_mutua.peerA`).
-- Na inicialização, o peer lista `ns.list(prefix="cliente.exclusao_mutua.")` para descobrir outros peers.
+- Nome no Name Server: `peer.exclusao_mutua.<ID>` (ex.: `peer.exclusao_mutua.peerA`).
+- Na inicialização, o peer lista `ns.list(prefix="peer.exclusao_mutua.")` para descobrir outros peers.
 
 ## Métodos Remotos
 
 - `receber_pedido(requisitante_id, timestamp_req)`:
-  - Decide `OK` ou `WAIT` conforme `status` e prioridade (timestamp e `CLIENTE_ID`).
+  - Decide `OK` ou `WAIT` conforme `status` e prioridade (timestamp e `PEER_ID`).
   - Se `WAIT`, o requisitante é enfileirado em `fila_pedidos`.
 - `receber_ok(remetente_id)`:
   - Marca resposta recebida e pode conceder entrada se já tiver todos os `OK`.
@@ -115,3 +107,4 @@ Ajuste estes valores no topo de `client.py` conforme necessário.
 - “Não encontra Name Server”: garanta que `pyro5-ns` esteja rodando ou deixe o script iniciar automaticamente.
 - Firewall: permita conexões locais/loopback para `python` e `pyro5-ns`.
 - Portas ocupadas: pare instâncias antigas do `pyro5-ns` antes de subir outro.
+

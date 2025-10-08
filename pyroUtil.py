@@ -14,7 +14,7 @@ class PyroUtil:
         daemon.requestLoop()
 
     @staticmethod
-    def enviar_heartbeats(handler, cliente_id, heartbeat_interval):
+    def enviar_heartbeats(handler, peer_id, heartbeat_interval):
         ns = Pyro5.api.locate_ns()
         while True:
             time.sleep(heartbeat_interval)
@@ -25,11 +25,11 @@ class PyroUtil:
             if not peers_atuais:
                 continue
 
-            for peer_id in peers_atuais:
+            for peer_atual_id in peers_atuais:
                 try:
-                    uri_peer = ns.lookup(f"cliente.exclusao_mutua.{peer_id}")
+                    uri_peer = ns.lookup(f"peer.exclusao_mutua.{peer_atual_id}")
                     proxy_peer = Pyro5.api.Proxy(uri_peer)
-                    proxy_peer.receber_heartbeat(cliente_id)
+                    proxy_peer.receber_heartbeat(peer_id)
                 except Exception:
                     pass
 

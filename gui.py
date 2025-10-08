@@ -7,9 +7,9 @@ from tkinter import ttk
 
 
 class InterfaceUsuario:
-    def __init__(self, handler, cliente_id, nome_objeto_pyro):
+    def __init__(self, handler, peer_id, nome_objeto_pyro):
         self.handler = handler
-        self.cliente_id = cliente_id
+        self.peer_id = peer_id
         self.nome_objeto_pyro = nome_objeto_pyro
         self.ns = None
         self.root = None
@@ -26,7 +26,7 @@ class InterfaceUsuario:
 
     def _init_peers(self):
         try:
-            todos_os_peers = self.ns.list(prefix="cliente.exclusao_mutua.")
+            todos_os_peers = self.ns.list(prefix="peer.exclusao_mutua.")
             peer_ids = {nome.split('.')[-1] for nome in todos_os_peers if nome != self.nome_objeto_pyro}
             with self.handler.lock:
                 self.handler.peers_ativos.update(peer_ids)
@@ -38,7 +38,7 @@ class InterfaceUsuario:
 
     def _build_gui(self):
         self.root = tk.Tk()
-        self.root.title(f"Peer {self.cliente_id} - Ricart-Agrawala")
+        self.root.title(f"Peer {self.peer_id} - Ricart-Agrawala")
 
         self.status_var = tk.StringVar()
         self.peers_var = tk.StringVar()
@@ -46,7 +46,7 @@ class InterfaceUsuario:
         frame = ttk.Frame(self.root, padding=12)
         frame.pack(fill="both", expand=True)
 
-        ttk.Label(frame, text=f"Cliente: {self.cliente_id}", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(frame, text=f"Peer: {self.peer_id}", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(frame, textvariable=self.status_var).pack(anchor="w", pady=(4, 8))
         ttk.Label(frame, text="Peers ativos:").pack(anchor="w")
         ttk.Label(frame, textvariable=self.peers_var).pack(anchor="w", pady=(0, 12))
@@ -67,11 +67,11 @@ class InterfaceUsuario:
 
     def pedir_sc(self):
         if self.handler.status != "RELEASED":
-            print("Ação inválida: O cliente já está na fila ou na SC.")
+            print("Ação inválida: O peer já está na fila ou na SC.")
             return
 
         with self.handler.lock:
-            print(f"\nCliente {self.cliente_id} quer entrar na SC...")
+            print(f"\nPeer {self.peer_id} quer entrar na SC...")
             self.handler.status = "WANTED"
             self.handler.timestamp_pedido = datetime.now().timestamp()
             self.handler.respostas_recebidas.clear()
@@ -86,25 +86,25 @@ class InterfaceUsuario:
             return
 
         print(f"Enviando pedido para {len(peers_para_pedir)} peers: {peers_para_pedir}...")
-        for peer_id in peers_para_pedir:
+        for peer_para_pedir_id in peers_para_pedir:
             with self.handler.lock:
-                self.handler.pedidos_pendentes[peer_id] = time.time()
+                self.handler.pedidos_pendentes[peer_para_pedir_id] = time.time()
 
             try:
-                uri_peer = self.ns.lookup(f"cliente.exclusao_mutua.{peer_id}")
+                uri_peer = self.ns.lookup(f"peer.exclusao_mutua.{peer_para_pedir_id}")
                 proxy_peer = Pyro5.api.Proxy(uri_peer)
-                resposta = proxy_peer.receber_pedido(self.cliente_id, self.handler.timestamp_pedido)
+                resposta = proxy_peer.receber_pedido(self.peer_id, self.handler.timestamp_pedido)
 
                 if resposta == "OK":
-                    self.handler.receber_ok(peer_id)
+                    self.handler.receber_ok(peer_para_pedir_id)
                 elif resposta == "WAIT":
-                    print(f"Peer {peer_id} respondeu com 'WAIT'. Aguardando liberação.")
+                    print(f"Peer {peer_para_pedir_id} respondeu com 'WAIT'. Aguardando liberação.")
                     with self.handler.lock:
-                        if peer_id in self.handler.pedidos_pendentes:
-                            del self.handler.pedidos_pendentes[peer_id]
+                        if peer_para_pedir_id in self.handler.pedidos_pendentes:
+                            del self.handler.pedidos_pendentes[peer_para_pedir_id]
 
             except Exception as e:
-                print(f"Erro ao contatar {peer_id}: {e}")
+                print(f"Erro ao contatar {peer_para_pedir_id}: {e}")
 
         print("Aguardando respostas...")
 
